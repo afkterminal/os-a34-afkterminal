@@ -7,6 +7,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
+#include "vmstat.h"
 
 /*
  * the kernel's page table.
@@ -475,6 +476,81 @@ vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
     return 0;
   }
   return mem;
+}
+
+static void
+vmprint_walk(pagetable_t pt, int level, uint64 va)
+{
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    uint64 entry_va = va + ((uint64)i << PXSHIFT(level));
+
+    if (entry_va >= MAXVA - 2 * PGSIZE)
+      continue;
+    if((pte & PTE_V) == 0)
+      continue;
+
+    for(int j = 0; j < 3 - level; j++)
+      printk("| ");
+    printk("%d va=%p pte=%p pa=%p", i, (void *)entry_va,
+           (void *)pte, (void *)PTE2PA(pte));
+
+    if(pte & (PTE_R | PTE_W | PTE_X)) {
+      char rwxu[5];
+      rwxu[0] = (pte & PTE_R) ? 'R' : '-';
+      rwxu[1] = (pte & PTE_W) ? 'W' : '-';
+      rwxu[2] = (pte & PTE_X) ? 'X' : '-';
+      rwxu[3] = (pte & PTE_U) ? 'U' : '-';
+      rwxu[4] = '\0';
+      printk(" %s", rwxu);
+    }
+    printk("\n");
+
+    if((pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      vmprint_walk((pagetable_t)PTE2PA(pte), level - 1, entry_va);
+  }
+}
+
+void
+vmprint(pagetable_t pt)
+{
+  printk("root %p\n", (void *)pt);
+  vmprint_walk(pt, 2, 0);
+}
+
+static uint64
+vmstat_ptpages(pagetable_t pt, int level, uint64 va)
+{
+  uint64 count = 1;
+
+  if(level == 0)
+    return count;
+  for(int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    uint64 entry_va = va + ((uint64)i << PXSHIFT(level));
+    if(entry_va >= MAXVA - 2 * PGSIZE)
+      continue;
+    if((pte & PTE_V) == 0)
+      continue;
+    if((pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      count += vmstat_ptpages((pagetable_t)PTE2PA(pte), level - 1, entry_va);
+  }
+  return count;
+}
+
+void
+vmstat_fill(struct vmstat *st, struct proc *p)
+{
+  st->sz = p->sz;
+  st->resident = 0;
+  for(uint64 va = 0; va < p->sz; va += PGSIZE) {
+    pte_t *pte = walk(p->pagetable, va, 0);
+    if(pte && (*pte & PTE_V))
+      st->resident++;
+  }
+  st->lazy = (PGROUNDUP(p->sz) / PGSIZE) - st->resident;
+  st->ptpages = vmstat_ptpages(p->pagetable, 2, 0);
+  st->freepages = freepages();
 }
 
 int

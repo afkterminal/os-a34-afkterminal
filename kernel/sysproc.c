@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "vmstat.h"
 
 uint64
 sys_exit(void)
@@ -96,6 +97,26 @@ sys_kill(void)
 
   argint(0, &pid);
   return kkill(pid);
+}
+
+uint64
+sys_vmprint(void)
+{
+  vmprint(myproc()->pagetable);
+  return 0;
+}
+
+uint64
+sys_vmstat(void)
+{
+  uint64 addr;
+  struct vmstat st;
+
+  argaddr(0, &addr);
+  vmstat_fill(&st, myproc());
+  if(copyout(myproc()->pagetable, myproc()->sz, addr, (char *)&st, sizeof(st)) < 0)
+    return -1;
+  return 0;
 }
 
 // return how many clock tick interrupts have occurred
